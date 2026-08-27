@@ -41,7 +41,6 @@ jobs:
         #define LOG(msg) printf("[+] %s\n", msg)
         #define ERR(msg) printf("[-] %s\n", msg)
 
-        // Execute a command using posix_spawn
         int run_command(char *const argv[]) {
             pid_t pid;
             int status;
@@ -79,7 +78,6 @@ jobs:
 
             LOG("Root privileges confirmed.");
 
-            // 1. Remount root
             LOG("[1/5] Remounting root filesystem...");
             char *mount_argv1[] = {"/sbin/mount", "-o", "rw,remount", "/", NULL};
             if (run_command(mount_argv1) != 0) {
@@ -87,7 +85,6 @@ jobs:
                 run_command(mount_argv2);
             }
 
-            // 2. Create jailbreak marker
             LOG("[2/5] Creating jailbreak marker...");
             int fd = open("/var/root/.jailbroken", O_CREAT | O_RDWR, 0644);
             if (fd >= 0) {
@@ -96,7 +93,6 @@ jobs:
                 LOG("Jailbreak marker created");
             }
 
-            // 3. Bootstrap
             LOG("[3/5] Installing bootstrap...");
             mkdir("/var/jb", 0755);
             mkdir("/var/jb/bin", 0755);
@@ -112,7 +108,6 @@ jobs:
                 LOG("Bootstrap installed");
             }
 
-            // 4. SSH daemon plist
             LOG("[4/5] Setting up SSH daemon...");
             FILE *fp = fopen("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", "w");
             if (fp) {
@@ -134,11 +129,9 @@ jobs:
 
             char *load_argv[] = {"/bin/launchctl", "load", "/Library/LaunchDaemons/com.silentgucci.dropbear.plist", NULL};
             run_command(load_argv);
-
             char *start_argv[] = {"/bin/launchctl", "start", "com.silentgucci.dropbear", NULL};
             run_command(start_argv);
 
-            // 5. TrollStore
             LOG("[5/5] Installing TrollStore...");
             mkdir("/var/jb/Applications/TrollStore.app", 0755);
 
@@ -237,30 +230,22 @@ jobs:
         echo "APPL????" > Payload/Jailbreak.app/PkgInfo
         zip -r JailbreakApp.ipa Payload/
 
-    - name: Create DEB package
+    - name: Create zip package (instead of deb)
       run: |
-        mkdir -p deb/DEBIAN deb/usr/bin
-        cp jailbreak deb/usr/bin/jailbreak
+        mkdir -p package
+        cp jailbreak package/
+        cp ent.plist package/
 
-        cat > deb/DEBIAN/control << 'EOF'
-        Package: org.silentgucci.jailbreak
-        Name: Jailbreak
-        Version: 1.0-1
-        Architecture: iphoneos-arm64
-        Description: iOS 27 Beta 4 Jailbreak
-        Maintainer: SILENT GUCCI
-        Author: SILENT GUCCI
-        Section: Utilities
-        EOF
-
-        cat > deb/DEBIAN/postinst << 'EOF'
+        cat > package/install.sh << 'EOF'
         #!/bin/bash
-        chmod +x /usr/bin/jailbreak
-        echo "Run: sudo jailbreak"
+        echo "Installing jailbreak..."
+        cp jailbreak /usr/local/bin/
+        chmod +x /usr/local/bin/jailbreak
+        echo "Run with: sudo jailbreak"
         EOF
-        chmod +x deb/DEBIAN/postinst
+        chmod +x package/install.sh
 
-        dpkg-deb -b deb JailbreakApp.deb
+        cd package && zip -r ../JailbreakPackage.zip . && cd ..
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
@@ -269,7 +254,7 @@ jobs:
         path: |
           jailbreak
           JailbreakApp.ipa
-          JailbreakApp.deb
+          JailbreakPackage.zip
 
     - name: Create release
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -282,6 +267,6 @@ jobs:
         files: |
           jailbreak
           JailbreakApp.ipa
-          JailbreakApp.deb
+          JailbreakPackage.zip
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
