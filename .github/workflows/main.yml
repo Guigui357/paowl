@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
     - uses: actions/checkout@v4
@@ -18,10 +18,9 @@ jobs:
       with:
         xcode-version: '26.6.0'
 
-    - name: Install dependencies
+    - name: Install ldid (only, no pip)
       run: |
         brew install ldid
-        pip3 install pyimg4 img4tool
 
     - name: Create jailbreak.c
       run: |
@@ -139,7 +138,7 @@ jobs:
         }
         EOF
 
-    - name: Compile with clang (arm64e for iOS)
+    - name: Compile for iOS arm64e
       run: |
         SDK=$(xcrun --sdk iphoneos --show-sdk-path)
         echo "Using SDK: $SDK"
@@ -150,10 +149,11 @@ jobs:
           jailbreak.c \
           -o jailbreak
 
-        # Verify it's ARM64
+        echo "Binary info:"
         file jailbreak
+        ls -la jailbreak
 
-    - name: Sign with entitlements
+    - name: Create entitlements
       run: |
         cat > ent.plist << 'EOF'
         <?xml version="1.0" encoding="UTF-8"?>
@@ -168,7 +168,11 @@ jobs:
         </dict>
         </plist>
         EOF
+
+    - name: Sign binary
+      run: |
         ldid -Sent.plist jailbreak
+        echo "Signing complete"
 
     - name: Create IPA
       run: |
@@ -193,8 +197,10 @@ jobs:
 
         echo "APPL????" > Payload/Jailbreak.app/PkgInfo
         zip -r JailbreakApp.ipa Payload/
+        echo "IPA created:"
+        ls -la JailbreakApp.ipa
 
-    - name: Create DEB
+    - name: Create DEB package
       run: |
         mkdir -p deb/DEBIAN deb/usr/bin
         cp jailbreak deb/usr/bin/jailbreak
@@ -218,6 +224,8 @@ jobs:
         chmod +x deb/DEBIAN/postinst
 
         dpkg-deb -b deb JailbreakApp.deb
+        echo "DEB created:"
+        ls -la JailbreakApp.deb
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
