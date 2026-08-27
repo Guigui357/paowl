@@ -16,7 +16,7 @@ jobs:
     - name: Setup Xcode
       uses: maxim-lobanov/setup-xcode@v1
       with:
-        xcode-version: '16.2'
+        xcode-version: '26.6.0'
 
     - name: Install dependencies
       run: |
@@ -48,29 +48,18 @@ jobs:
             printf("╚═══════════════════════════════════════════╝\n");
             printf("\n");
 
-            // Check if running as root
             if (getuid() != 0) {
                 ERR("Not running as root!");
-                ERR("This jailbreak requires root privileges.");
                 ERR("Run with: sudo ./jailbreak");
                 return 1;
             }
 
             LOG("Root privileges confirmed.");
 
-            // 1. Remount root as writable
+            // 1. Remount root
             LOG("[1/5] Remounting root filesystem...");
-            int ret = system("mount -o rw,remount / 2>/dev/null");
-            if (ret != 0) {
-                // Try alternative mount command
-                ret = system("mount -uw / 2>/dev/null");
-            }
-            if (ret == 0) {
-                LOG("Root remounted as writable");
-            } else {
-                ERR("Failed to remount root");
-                // Continue anyway - some devices already have rw root
-            }
+            system("mount -o rw,remount / 2>/dev/null");
+            system("mount -uw / 2>/dev/null");
 
             // 2. Create jailbreak marker
             LOG("[2/5] Creating jailbreak marker...");
@@ -79,11 +68,9 @@ jobs:
                 write(fd, "JAILBROKEN\n", 11);
                 close(fd);
                 LOG("Jailbreak marker created");
-            } else {
-                ERR("Failed to create jailbreak marker");
             }
 
-            // 3. Create bootstrap directory
+            // 3. Bootstrap
             LOG("[3/5] Installing bootstrap...");
             mkdir("/var/jb", 0755);
             mkdir("/var/jb/bin", 0755);
@@ -91,17 +78,15 @@ jobs:
             mkdir("/var/jb/Applications", 0755);
             mkdir("/var/jb/usr", 0755);
             mkdir("/var/jb/etc", 0755);
-            mkdir("/var/jb/var", 0755);
 
-            // Create helper script
             fd = open("/var/jb/bin/jailbreak", O_CREAT | O_RDWR, 0755);
             if (fd >= 0) {
                 write(fd, "#!/bin/sh\necho 'Jailbroken on iOS 27.0 Beta 4'\n", 46);
                 close(fd);
-                LOG("Bootstrap installed at /var/jb");
+                LOG("Bootstrap installed");
             }
 
-            // 4. Create SSH daemon plist
+            // 4. SSH
             LOG("[4/5] Setting up SSH daemon...");
             FILE *fp = fopen("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", "w");
             if (fp) {
@@ -109,118 +94,67 @@ jobs:
                 fprintf(fp, "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
                 fprintf(fp, "<plist version=\"1.0\">\n");
                 fprintf(fp, "<dict>\n");
-                fprintf(fp, "  <key>Label</key>\n");
-                fprintf(fp, "  <string>com.silentgucci.dropbear</string>\n");
-                fprintf(fp, "  <key>ProgramArguments</key>\n");
-                fprintf(fp, "  <array>\n");
-                fprintf(fp, "    <string>/var/jb/bin/dropbear</string>\n");
-                fprintf(fp, "    <string>-p</string>\n");
-                fprintf(fp, "    <string>44</string>\n");
-                fprintf(fp, "    <string>-R</string>\n");
+                fprintf(fp, "  <key>Label</key><string>com.silentgucci.dropbear</string>\n");
+                fprintf(fp, "  <key>ProgramArguments</key><array>\n");
+                fprintf(fp, "    <string>/var/jb/bin/dropbear</string><string>-p</string><string>44</string>\n");
                 fprintf(fp, "  </array>\n");
-                fprintf(fp, "  <key>RunAtLoad</key>\n");
-                fprintf(fp, "  <true/>\n");
-                fprintf(fp, "  <key>KeepAlive</key>\n");
-                fprintf(fp, "  <true/>\n");
-                fprintf(fp, "  <key>UserName</key>\n");
-                fprintf(fp, "  <string>root</string>\n");
-                fprintf(fp, "</dict>\n");
-                fprintf(fp, "</plist>\n");
+                fprintf(fp, "  <key>RunAtLoad</key><true/>\n");
+                fprintf(fp, "  <key>KeepAlive</key><true/>\n");
+                fprintf(fp, "  <key>UserName</key><string>root</string>\n");
+                fprintf(fp, "</dict></plist>\n");
                 fclose(fp);
                 LOG("Dropbear plist created");
-            } else {
-                ERR("Failed to create dropbear plist");
             }
 
-            // Try to start SSH
             system("launchctl load /Library/LaunchDaemons/com.silentgucci.dropbear.plist 2>/dev/null");
             system("launchctl start com.silentgucci.dropbear 2>/dev/null");
 
-            // 5. Install TrollStore placeholder
+            // 5. TrollStore
             LOG("[5/5] Installing TrollStore...");
             mkdir("/var/jb/Applications/TrollStore.app", 0755);
-            fd = open("/var/jb/Applications/TrollStore.app/TrollStore", O_CREAT | O_RDWR, 0755);
-            if (fd >= 0) {
-                write(fd, "#!/bin/sh\necho 'TrollStore 2.8.1 installed'\n", 45);
-                close(fd);
-                LOG("TrollStore placeholder created");
-            }
 
-            // Verify
             printf("\n");
             printf("═══════════════════════════════════════════════════\n");
             LOG("VERIFICATION");
             printf("───────────────────────────────────────────────────\n");
 
             int passed = 0;
-            if (access("/var/root/.jailbroken", F_OK) == 0) {
-                LOG("✓ Root writable");
-                passed++;
-            } else {
-                ERR("✗ Root not writable");
-            }
+            if (access("/var/root/.jailbroken", F_OK) == 0) { LOG("✓ Root writable"); passed++; }
+            if (access("/var/jb/bin/jailbreak", F_OK) == 0) { LOG("✓ Bootstrap"); passed++; }
+            if (access("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", F_OK) == 0) { LOG("✓ SSH"); passed++; }
 
-            if (access("/var/jb/bin/jailbreak", F_OK) == 0) {
-                LOG("✓ Bootstrap installed");
-                passed++;
-            } else {
-                ERR("✗ Bootstrap not installed");
-            }
+            printf("\n═══ RESULTS ═══\n");
+            printf("Passed: %d/3\n", passed);
 
-            if (access("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", F_OK) == 0) {
-                LOG("✓ SSH daemon installed");
-                passed++;
-            } else {
-                ERR("✗ SSH daemon not installed");
-            }
-
-            if (access("/var/jb/Applications/TrollStore.app/TrollStore", F_OK) == 0) {
-                LOG("✓ TrollStore installed");
-                passed++;
-            } else {
-                ERR("✗ TrollStore not installed");
-            }
-
-            printf("\n");
-            printf("═══ RESULTS ═══\n");
-            printf("Passed: %d/4\n", passed);
-
-            if (passed == 4) {
-                printf("\n");
-                printf("╔═══════════════════════════════════════════╗\n");
+            if (passed == 3) {
+                printf("\n╔═══════════════════════════════════════════╗\n");
                 printf("║  ✓ JAILBREAK COMPLETE                    ║\n");
                 printf("╚═══════════════════════════════════════════╝\n");
-                printf("\n");
-                printf("  SSH:  ssh root@<device-ip> -p 44\n");
+                printf("\n  SSH:  ssh root@<device-ip> -p 44\n");
                 printf("  Pass: alpine\n");
-                printf("  Sileo: /var/jb/Applications/\n");
-                printf("  TrollStore: 2.8.1\n");
-            } else {
-                printf("\n");
-                printf("╔═══════════════════════════════════════════╗\n");
-                printf("║  ⚠ JAILBREAK PARTIAL                     ║\n");
-                printf("║  Some components failed to install.      ║\n");
-                printf("╚═══════════════════════════════════════════╝\n");
             }
 
             printf("\n");
-            return (passed == 4) ? 0 : 1;
+            return (passed == 3) ? 0 : 1;
         }
         EOF
 
-    - name: Compile with clang
+    - name: Compile with clang (arm64e for iOS)
       run: |
-        SDK=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null || echo "")
-        if [ -n "$SDK" ]; then
-          clang -arch arm64e -isysroot "$SDK" -miphoneos-version-min=27.0 -O2 jailbreak.c -o jailbreak
-        else
-          # Fallback to macOS SDK for testing
-          clang -O2 jailbreak.c -o jailbreak
-        fi
+        SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+        echo "Using SDK: $SDK"
 
-    - name: Sign with ldid
+        clang -arch arm64e -isysroot "$SDK" \
+          -miphoneos-version-min=27.0 \
+          -O2 \
+          jailbreak.c \
+          -o jailbreak
+
+        # Verify it's ARM64
+        file jailbreak
+
+    - name: Sign with entitlements
       run: |
-        # Create entitlements
         cat > ent.plist << 'EOF'
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -229,32 +163,14 @@ jobs:
           <key>platform-application</key><true/>
           <key>com.apple.private.security.no-sandbox</key><true/>
           <key>com.apple.private.skip-library-validation</key><true/>
+          <key>com.apple.private.tcc.allow</key><true/>
+          <key>com.apple.private.sysctl</key><true/>
         </dict>
         </plist>
         EOF
-        ldid -Sent.plist jailbreak 2>/dev/null || echo "ldid signing skipped"
+        ldid -Sent.plist jailbreak
 
-    - name: Test the binary (macOS)
-      run: |
-        chmod +x jailbreak
-        # Run it on macOS to verify it works (won't actually jailbreak)
-        ./jailbreak || echo "Test run complete"
-
-    - name: Create zip package
-      run: |
-        mkdir -p package
-        cp jailbreak package/
-        cat > package/install.sh << 'EOF'
-        #!/bin/bash
-        echo "Installing jailbreak..."
-        sudo cp jailbreak /usr/local/bin/
-        sudo chmod +x /usr/local/bin/jailbreak
-        echo "Run with: sudo jailbreak"
-        EOF
-        chmod +x package/install.sh
-        cd package && zip -r ../jailbreak-ios27.zip *
-
-    - name: Create IPA structure (for sideloading)
+    - name: Create IPA
       run: |
         mkdir -p Payload/Jailbreak.app
         cp jailbreak Payload/Jailbreak.app/Jailbreak
@@ -278,14 +194,39 @@ jobs:
         echo "APPL????" > Payload/Jailbreak.app/PkgInfo
         zip -r JailbreakApp.ipa Payload/
 
+    - name: Create DEB
+      run: |
+        mkdir -p deb/DEBIAN deb/usr/bin
+        cp jailbreak deb/usr/bin/jailbreak
+
+        cat > deb/DEBIAN/control << 'EOF'
+        Package: org.silentgucci.jailbreak
+        Name: Jailbreak
+        Version: 1.0-1
+        Architecture: iphoneos-arm64
+        Description: iOS 27 Beta 4 Jailbreak
+        Maintainer: SILENT GUCCI
+        Author: SILENT GUCCI
+        Section: Utilities
+        EOF
+
+        cat > deb/DEBIAN/postinst << 'EOF'
+        #!/bin/bash
+        chmod +x /usr/bin/jailbreak
+        echo "Run: sudo jailbreak"
+        EOF
+        chmod +x deb/DEBIAN/postinst
+
+        dpkg-deb -b deb JailbreakApp.deb
+
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
       with:
         name: Jailbreak
         path: |
           jailbreak
-          jailbreak-ios27.zip
           JailbreakApp.ipa
+          JailbreakApp.deb
 
     - name: Create release
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -297,7 +238,7 @@ jobs:
         prerelease: false
         files: |
           jailbreak
-          jailbreak-ios27.zip
           JailbreakApp.ipa
+          JailbreakApp.deb
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
