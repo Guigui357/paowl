@@ -18,7 +18,7 @@ jobs:
       with:
         xcode-version: '26.6.0'
 
-    - name: Install ldid (only, no pip)
+    - name: Install ldid
       run: |
         brew install ldid
 
@@ -32,12 +32,49 @@ jobs:
         #include <fcntl.h>
         #include <sys/mount.h>
         #include <sys/stat.h>
-        #include <sys/socket.h>
-        #include <netinet/in.h>
-        #include <arpa/inet.h>
+        #include <spawn.h>
+        #include <sys/wait.h>
+        #include <errno.h>
+
+        extern char **environ;
 
         #define LOG(msg) printf("[+] %s\n", msg)
         #define ERR(msg) printf("[-] %s\n", msg)
+
+        // Execute a command using posix_spawn (works on iOS)
+        int run_command(char *const argv[]) {
+            pid_t pid;
+            int status;
+            posix_spawn_file_actions_t actions;
+            posix_spawn_file_actions_init(&actions);
+
+            // Inherit stdin/stdout/stderr
+            posix_spawn_file_actions_adddup2(&actions, 0, 0);
+            posix_spawn_file_actions_adddup2(&actions, 1, 1);
+            posix_spawn_file_actions_adddup2(&actions, 2, 2);
+
+            int ret = posix_spawn(&pid, argv[0], &actions, NULL, argv, environ);
+            posix_spawn_file_actions_destroy(&actions);
+
+            if (ret != 0) {
+                ERR("posix_spawn failed: %s", strerror(ret));
+                return -1;
+            }
+
+            waitpid(pid, &status, 0);
+            return WEXITSTATUS(status);
+        }
+
+        // Helper to run a simple command with args
+        int run_simple(const char *path, const char *arg1, const char *arg2) {
+            char *argv[4];
+            argv[0] = (char *)path;
+            int idx = 1;
+            if (arg1) argv[idx++] = (char *)arg1;
+            if (arg2) argv[idx++] = (char *)arg2;
+            argv[idx] = NULL;
+            return run_command(argv);
+        }
 
         int main(int argc, char **argv) {
             printf("\n");
@@ -55,10 +92,13 @@ jobs:
 
             LOG("Root privileges confirmed.");
 
-            // 1. Remount root
+            // 1. Remount root using mount command via posix_spawn
             LOG("[1/5] Remounting root filesystem...");
-            system("mount -o rw,remount / 2>/dev/null");
-            system("mount -uw / 2>/dev/null");
+            char *mount_argv1[] = {"/sbin/mount", "-o", "rw,remount", "/", NULL};
+            if (run_command(mount_argv1) != 0) {
+                char *mount_argv2[] = {"/sbin/mount", "-uw", "/", NULL};
+                run_command(mount_argv2);
+            }
 
             // 2. Create jailbreak marker
             LOG("[2/5] Creating jailbreak marker...");
@@ -67,6 +107,8 @@ jobs:
                 write(fd, "JAILBROKEN\n", 11);
                 close(fd);
                 LOG("Jailbreak marker created");
+            } else {
+                ERR("Failed to create jailbreak marker");
             }
 
             // 3. Bootstrap
@@ -85,7 +127,7 @@ jobs:
                 LOG("Bootstrap installed");
             }
 
-            // 4. SSH
+            // 4. SSH daemon plist
             LOG("[4/5] Setting up SSH daemon...");
             FILE *fp = fopen("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", "w");
             if (fp) {
@@ -105,8 +147,12 @@ jobs:
                 LOG("Dropbear plist created");
             }
 
-            system("launchctl load /Library/LaunchDaemons/com.silentgucci.dropbear.plist 2>/dev/null");
-            system("launchctl start com.silentgucci.dropbear 2>/dev/null");
+            // Load and start SSH using posix_spawn
+            char *load_argv[] = {"/bin/launchctl", "load", "/Library/LaunchDaemons/com.silentgucci.dropbear.plist", NULL};
+            run_command(load_argv);
+
+            char *start_argv[] = {"/bin/launchctl", "start", "com.silentgucci.dropbear", NULL};
+            run_command(start_argv);
 
             // 5. TrollStore
             LOG("[5/5] Installing TrollStore...");
@@ -118,9 +164,26 @@ jobs:
             printf("───────────────────────────────────────────────────\n");
 
             int passed = 0;
-            if (access("/var/root/.jailbroken", F_OK) == 0) { LOG("✓ Root writable"); passed++; }
-            if (access("/var/jb/bin/jailbreak", F_OK) == 0) { LOG("✓ Bootstrap"); passed++; }
-            if (access("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", F_OK) == 0) { LOG("✓ SSH"); passed++; }
+            if (access("/var/root/.jailbroken", F_OK) == 0) {
+                LOG("✓ Root writable");
+                passed++;
+            } else {
+                ERR("✗ Root not writable");
+            }
+
+            if (access("/var/jb/bin/jailbreak", F_OK) == 0) {
+                LOG("✓ Bootstrap");
+                passed++;
+            } else {
+                ERR("✗ Bootstrap not installed");
+            }
+
+            if (access("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", F_OK) == 0) {
+                LOG("✓ SSH");
+                passed++;
+            } else {
+                ERR("✗ SSH not installed");
+            }
 
             printf("\n═══ RESULTS ═══\n");
             printf("Passed: %d/3\n", passed);
@@ -131,6 +194,12 @@ jobs:
                 printf("╚═══════════════════════════════════════════╝\n");
                 printf("\n  SSH:  ssh root@<device-ip> -p 44\n");
                 printf("  Pass: alpine\n");
+                printf("  Sileo: /var/jb/Applications/\n");
+            } else {
+                printf("\n╔═══════════════════════════════════════════╗\n");
+                printf("║  ⚠ PARTIAL JAILBREAK                     ║\n");
+                printf("║  Some components failed to install.      ║\n");
+                printf("╚═══════════════════════════════════════════╝\n");
             }
 
             printf("\n");
