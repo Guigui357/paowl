@@ -41,14 +41,12 @@ jobs:
         #define LOG(msg) printf("[+] %s\n", msg)
         #define ERR(msg) printf("[-] %s\n", msg)
 
-        // Execute a command using posix_spawn (works on iOS)
+        // Execute a command using posix_spawn
         int run_command(char *const argv[]) {
             pid_t pid;
             int status;
             posix_spawn_file_actions_t actions;
             posix_spawn_file_actions_init(&actions);
-
-            // Inherit stdin/stdout/stderr
             posix_spawn_file_actions_adddup2(&actions, 0, 0);
             posix_spawn_file_actions_adddup2(&actions, 1, 1);
             posix_spawn_file_actions_adddup2(&actions, 2, 2);
@@ -57,23 +55,12 @@ jobs:
             posix_spawn_file_actions_destroy(&actions);
 
             if (ret != 0) {
-                ERR("posix_spawn failed: %s", strerror(ret));
+                printf("[-] posix_spawn failed: %s\n", strerror(ret));
                 return -1;
             }
 
             waitpid(pid, &status, 0);
             return WEXITSTATUS(status);
-        }
-
-        // Helper to run a simple command with args
-        int run_simple(const char *path, const char *arg1, const char *arg2) {
-            char *argv[4];
-            argv[0] = (char *)path;
-            int idx = 1;
-            if (arg1) argv[idx++] = (char *)arg1;
-            if (arg2) argv[idx++] = (char *)arg2;
-            argv[idx] = NULL;
-            return run_command(argv);
         }
 
         int main(int argc, char **argv) {
@@ -92,7 +79,7 @@ jobs:
 
             LOG("Root privileges confirmed.");
 
-            // 1. Remount root using mount command via posix_spawn
+            // 1. Remount root
             LOG("[1/5] Remounting root filesystem...");
             char *mount_argv1[] = {"/sbin/mount", "-o", "rw,remount", "/", NULL};
             if (run_command(mount_argv1) != 0) {
@@ -107,8 +94,6 @@ jobs:
                 write(fd, "JAILBROKEN\n", 11);
                 close(fd);
                 LOG("Jailbreak marker created");
-            } else {
-                ERR("Failed to create jailbreak marker");
             }
 
             // 3. Bootstrap
@@ -147,7 +132,6 @@ jobs:
                 LOG("Dropbear plist created");
             }
 
-            // Load and start SSH using posix_spawn
             char *load_argv[] = {"/bin/launchctl", "load", "/Library/LaunchDaemons/com.silentgucci.dropbear.plist", NULL};
             run_command(load_argv);
 
@@ -167,22 +151,14 @@ jobs:
             if (access("/var/root/.jailbroken", F_OK) == 0) {
                 LOG("✓ Root writable");
                 passed++;
-            } else {
-                ERR("✗ Root not writable");
             }
-
             if (access("/var/jb/bin/jailbreak", F_OK) == 0) {
                 LOG("✓ Bootstrap");
                 passed++;
-            } else {
-                ERR("✗ Bootstrap not installed");
             }
-
             if (access("/Library/LaunchDaemons/com.silentgucci.dropbear.plist", F_OK) == 0) {
                 LOG("✓ SSH");
                 passed++;
-            } else {
-                ERR("✗ SSH not installed");
             }
 
             printf("\n═══ RESULTS ═══\n");
@@ -194,12 +170,6 @@ jobs:
                 printf("╚═══════════════════════════════════════════╝\n");
                 printf("\n  SSH:  ssh root@<device-ip> -p 44\n");
                 printf("  Pass: alpine\n");
-                printf("  Sileo: /var/jb/Applications/\n");
-            } else {
-                printf("\n╔═══════════════════════════════════════════╗\n");
-                printf("║  ⚠ PARTIAL JAILBREAK                     ║\n");
-                printf("║  Some components failed to install.      ║\n");
-                printf("╚═══════════════════════════════════════════╝\n");
             }
 
             printf("\n");
@@ -266,8 +236,6 @@ jobs:
 
         echo "APPL????" > Payload/Jailbreak.app/PkgInfo
         zip -r JailbreakApp.ipa Payload/
-        echo "IPA created:"
-        ls -la JailbreakApp.ipa
 
     - name: Create DEB package
       run: |
@@ -293,8 +261,6 @@ jobs:
         chmod +x deb/DEBIAN/postinst
 
         dpkg-deb -b deb JailbreakApp.deb
-        echo "DEB created:"
-        ls -la JailbreakApp.deb
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v4
